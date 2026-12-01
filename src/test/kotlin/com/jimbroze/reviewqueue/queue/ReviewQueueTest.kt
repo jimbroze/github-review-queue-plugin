@@ -194,6 +194,7 @@ class ReviewQueueTest {
         requestedReviewer = reviewer,
         isReReview = isReReview,
         isDraft = isDraft,
+        labels = emptyList(),
     )
 
     private fun assertOrder(input: List<ReviewRequest>, expected: List<ReviewRequest>) {

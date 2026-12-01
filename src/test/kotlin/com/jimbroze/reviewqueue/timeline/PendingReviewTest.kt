@@ -219,24 +219,24 @@ class PendingReviewTest {
     }
 
     @Test
-    fun `you have reviewed without an outstanding request after reviewing with no later request`() {
+    fun `a review with no later request counts as reviewed since the last request`() {
         val timeline = listOf(requested(1, you), reviewed(2))
 
-        assertTrue(hasReviewedWithoutOutstandingRequest(viewer, timeline))
+        assertTrue(hasReviewedSinceLastRequest(viewer, timeline))
     }
 
     @Test
-    fun `you have not reviewed without an outstanding request when requested again after reviewing`() {
+    fun `a request after your review means you have not reviewed since the last request`() {
         val timeline = listOf(requested(1, you), reviewed(2), requested(3, you))
 
-        assertFalse(hasReviewedWithoutOutstandingRequest(viewer, timeline))
+        assertFalse(hasReviewedSinceLastRequest(viewer, timeline))
     }
 
     @Test
-    fun `you have not reviewed without an outstanding request when you never reviewed`() {
+    fun `never reviewing means you have not reviewed since the last request`() {
         val timeline = listOf(requested(1, someoneElse))
 
-        assertFalse(hasReviewedWithoutOutstandingRequest(viewer, timeline))
+        assertFalse(hasReviewedSinceLastRequest(viewer, timeline))
     }
 
     private fun time(minute: Int): Instant = Instant.parse("2026-01-01T00:00:00Z").plusSeconds(minute * 60L)

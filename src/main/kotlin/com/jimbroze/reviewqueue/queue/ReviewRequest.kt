@@ -22,5 +22,5 @@ data class ReviewRequest(
     val requestedReviewer: RequestedReviewer,
     val isReReview: Boolean,
     val isDraft: Boolean,
-    val labels: List<PullRequestLabel> = emptyList(),
+    val labels: List<PullRequestLabel>,
 )
