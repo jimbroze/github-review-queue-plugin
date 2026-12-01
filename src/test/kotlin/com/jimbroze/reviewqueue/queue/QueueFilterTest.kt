@@ -76,5 +76,6 @@ class QueueFilterTest {
         requestedReviewer = reviewer,
         isReReview = false,
         isDraft = isDraft,
+        labels = emptyList(),
     )
 }

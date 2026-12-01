@@ -5,7 +5,7 @@ import com.jimbroze.reviewqueue.queue.ReviewRequest
 import com.jimbroze.reviewqueue.queue.ReviewRequestsResult
 import com.jimbroze.reviewqueue.timeline.PendingReview
 import com.jimbroze.reviewqueue.timeline.Viewer
-import com.jimbroze.reviewqueue.timeline.hasReviewedWithoutOutstandingRequest
+import com.jimbroze.reviewqueue.timeline.hasReviewedSinceLastRequest
 import com.jimbroze.reviewqueue.timeline.pendingReviewFor
 
 class GitHubReviewSource(private val graphQl: GitHubGraphQl) {
@@ -25,11 +25,10 @@ class GitHubReviewSource(private val graphQl: GitHubGraphQl) {
         )
     }
 
-    // Search can lag behind the timeline: a PR the viewer just reviewed may still be returned.
     private fun reviewRequest(pullRequest: SearchedPullRequest, viewer: Viewer): ReviewRequest? {
-        val pending = pendingReviewFor(viewer, pullRequest.timeline)
-            ?: if (hasReviewedWithoutOutstandingRequest(viewer, pullRequest.timeline)) return null
-            else requestedSinceOpened(pullRequest)
+        // Search can lag behind the timeline: a PR the viewer just reviewed may still be returned.
+        if (hasReviewedSinceLastRequest(viewer, pullRequest.timeline)) return null
+        val pending = pendingReviewFor(viewer, pullRequest.timeline) ?: requestedSinceOpened(pullRequest)
         return ReviewRequest(
             pullRequest = pullRequest.ref,
             title = pullRequest.title,

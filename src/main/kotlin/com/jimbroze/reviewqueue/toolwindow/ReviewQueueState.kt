@@ -34,5 +34,5 @@ data class ReviewRow(
     val isDraft: Boolean,
     val pullRequest: PullRequestRef,
     val url: String,
-    val labels: List<PullRequestLabel> = emptyList(),
+    val labels: List<PullRequestLabel>,
 )

@@ -58,6 +58,7 @@ class GitHubReviewSourceTest {
             requestedReviewer = RequestedReviewer.You,
             isReReview = false,
             isDraft = false,
+            labels = emptyList(),
         )
         assertEquals(ReviewRequestsResult.Success(listOf(expected)), result)
     }

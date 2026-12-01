@@ -28,6 +28,7 @@ class PullRequestOpenerTest {
         requestedFrom = "you",
         isReReview = false,
         isDraft = false,
+        labels = emptyList(),
         pullRequest = pullRequest,
         url = url,
     )
