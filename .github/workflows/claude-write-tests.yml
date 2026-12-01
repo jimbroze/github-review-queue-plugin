@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-      pull-requests: read
+      pull-requests: write
       id-token: write
     concurrency:
       group: claude-issue-${{ github.event.issue.number }}-${{ github.actor }}
@@ -83,7 +83,7 @@ jobs:
             --permission-mode acceptEdits
             --max-turns 150
             --add-dir ${{ runner.temp }}/claude-task
-            --allowedTools "Read,Glob,Grep,Bash(./gradlew test *),Bash(git add *),Bash(git commit -F ${{ runner.temp }}/claude-task/commit-message.txt),Bash(git push -u origin claude/issue-${{ github.event.issue.number }}),Bash(gh pr create --draft --base main --head claude/issue-${{ github.event.issue.number }} --body-file ${{ runner.temp }}/claude-task/pr-body.md --title *),Bash(gh issue comment ${{ github.event.issue.number }} --body-file ${{ runner.temp }}/claude-task/stop-reason.md)"
+            --allowedTools "Read,Glob,Grep,Bash(./gradlew test *),Bash(git add *),Bash(git commit -F ${{ runner.temp }}/claude-task/commit-message.txt),Bash(git push -u origin claude/issue-${{ github.event.issue.number }}),Bash(gh pr create --draft --base main --head claude/issue-${{ github.event.issue.number }} --body-file ${{ runner.temp }}/claude-task/pr-body.md --title Failing-tests),Bash(gh issue comment ${{ github.event.issue.number }} --body-file ${{ runner.temp }}/claude-task/stop-reason.md)"
             --disallowedTools "Edit(.github/**),Edit(CLAUDE.md),Edit(.claude/**),Edit(build.gradle.kts),Edit(settings.gradle.kts),Edit(gradle.properties),Edit(gradle/**),Edit(gradlew),Edit(gradlew.bat)"
           prompt: |
             You are working on issue #${{ github.event.issue.number }} in ${{ github.repository }}.
@@ -122,8 +122,8 @@ jobs:
             7. Write the PR body to `${{ runner.temp }}/claude-task/pr-body.md`. It starts with a plain-language summary of
                the change, then says "Closes #${{ github.event.issue.number }}", lists each test and why it fails, and ends with:
                Review the tests, then comment `@claude revise: <feedback>` to change them, or `@claude implement` to make them pass.
-               Then run, with a one-line title without backticks or `$`:
-               `gh pr create --draft --base main --head claude/issue-${{ github.event.issue.number }} --body-file ${{ runner.temp }}/claude-task/pr-body.md --title "<title>"`
+               Then run exactly this (the workflow sets the real title afterwards):
+               `gh pr create --draft --base main --head claude/issue-${{ github.event.issue.number }} --body-file ${{ runner.temp }}/claude-task/pr-body.md --title Failing-tests`
 
       - name: List commands Claude was denied
         if: always() && steps.claude.outputs.execution_file
@@ -137,6 +137,14 @@ jobs:
         run: |
           gh api "repos/$GH_REPO/pulls?head=$GITHUB_REPOSITORY_OWNER:$BRANCH&state=open" |
             jq -e 'any(.draft and .user.login == "claude[bot]" and .user.type == "Bot")'
+
+      - name: Title the PR after the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          pr_number=$(gh api "repos/$GH_REPO/pulls?head=$GITHUB_REPOSITORY_OWNER:$BRANCH&state=open" --jq '.[0].number')
+          gh pr edit "$pr_number" --title "Failing tests: $ISSUE_TITLE"
 
       - name: Report a failed run
         if: (failure() || cancelled()) && steps.conversation.outcome == 'success'
