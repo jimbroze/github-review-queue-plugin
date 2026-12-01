@@ -185,6 +185,17 @@ jobs:
           gh pr ready "$PR_NUMBER"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
+      - name: Drop "Failing tests:" from the PR title
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title=$(gh pr view "$PR_NUMBER" --json title --jq .title)
+          prefix='Failing tests: '
+          if [[ "$title" == "$prefix"* ]]; then
+            gh pr edit "$PR_NUMBER" --title "${title#"$prefix"}"
+          fi
+
       - name: Post Claude's reply
         id: reply
         env:
