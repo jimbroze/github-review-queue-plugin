@@ -22,8 +22,18 @@ class DurationTextTest {
     }
 
     @Test
-    fun `minutes are counted in whole minutes`() {
-        assertEquals("59 minutes", DurationText.of(Duration.ofMinutes(59).plusSeconds(59)))
+    fun `minutes below five are shown exactly`() {
+        assertEquals("4 minutes", DurationText.of(Duration.ofMinutes(4).plusSeconds(59)))
+    }
+
+    @Test
+    fun `minutes from five up are rounded down to five`() {
+        assertEquals("40 minutes", DurationText.of(Duration.ofMinutes(42).plusSeconds(17)))
+    }
+
+    @Test
+    fun `the last minute before an hour is rounded down to 55 minutes`() {
+        assertEquals("55 minutes", DurationText.of(Duration.ofMinutes(59).plusSeconds(59)))
     }
 
     @Test
@@ -32,8 +42,23 @@ class DurationTextTest {
     }
 
     @Test
-    fun `hours are counted in whole hours`() {
-        assertEquals("23 hours", DurationText.of(Duration.ofHours(23).plusMinutes(59)))
+    fun `exactly three hours has no minutes part`() {
+        assertEquals("3 hours", DurationText.of(Duration.ofHours(3)))
+    }
+
+    @Test
+    fun `hours are followed by minutes rounded down to five`() {
+        assertEquals("1 hour 55 minutes", DurationText.of(Duration.ofHours(1).plusMinutes(59)))
+    }
+
+    @Test
+    fun `hours drop the minutes part when under five minutes over`() {
+        assertEquals("3 hours", DurationText.of(Duration.ofHours(3).plusMinutes(4)))
+    }
+
+    @Test
+    fun `the last minute before a day is 23 hours 55 minutes`() {
+        assertEquals("23 hours 55 minutes", DurationText.of(Duration.ofHours(23).plusMinutes(59)))
     }
 
     @Test
@@ -42,8 +67,18 @@ class DurationTextTest {
     }
 
     @Test
-    fun `days are counted in whole days`() {
-        assertEquals("3 days", DurationText.of(Duration.ofDays(3).plusHours(23)))
+    fun `days are followed by whole hours`() {
+        assertEquals("1 day 5 hours", DurationText.of(Duration.ofDays(1).plusHours(5).plusMinutes(30)))
+    }
+
+    @Test
+    fun `days drop the hours part when under an hour over`() {
+        assertEquals("2 days", DurationText.of(Duration.ofDays(2).plusMinutes(59)))
+    }
+
+    @Test
+    fun `one hour past a day uses singular hour`() {
+        assertEquals("3 days 1 hour", DurationText.of(Duration.ofDays(3).plusHours(1)))
     }
 
     @Test
