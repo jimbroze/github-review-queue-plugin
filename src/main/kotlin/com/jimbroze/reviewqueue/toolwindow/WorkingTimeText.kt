@@ -3,13 +3,11 @@ package com.jimbroze.reviewqueue.toolwindow
 import java.time.Duration
 
 object WorkingTimeText {
-    /** Returns [workingTime] in whole work days of [dayLength] once it reaches one, e.g. "2 work days"; otherwise as [DurationText]. */
+    /** Returns [workingTime] as whole work days of [dayLength] plus remaining whole hours, e.g. "2 work days 3 hours"; below one work day, as [DurationText]. */
     fun of(workingTime: Duration, dayLength: Duration): String {
         val workDays = workingTime.dividedBy(dayLength)
-        return when {
-            workDays == 1L -> "1 work day"
-            workDays > 1L -> "$workDays work days"
-            else -> DurationText.of(workingTime)
-        }
+        if (workDays < 1L) return DurationText.of(workingTime)
+        val remainder = workingTime.minus(dayLength.multipliedBy(workDays))
+        return DurationText.withRemainder(workDays, "work day", remainder.toHours(), "hour")
     }
 }
