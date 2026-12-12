@@ -6,8 +6,20 @@ on:
 
 permissions: {}
 
+# Claude's commits pass between jobs as a git bundle in the attempt-<n> artifact. Code from the PR runs only in the
+# attempt jobs (Claude's own test runs) and the test jobs (read-only token, no secrets). The push job never runs it:
+# it checks the tested commits in a fresh checkout and pushes those.
+#
+#   attempt_1 ─► test_1 ─┬─ passed ─────────────────────────────► push
+#                        └─ failed ─► attempt_2 ─► test_2 ─┬─ passed ─► push
+#                                                          └─ failed ─► give_up
+env:
+  GH_REPO: ${{ github.repository }}
+  PR_NUMBER: ${{ github.event.issue.number }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
 jobs:
-  implement:
+  attempt_1:
     name: Make the failing tests pass
     if: >-
       github.actor == 'jimbroze'
@@ -15,23 +27,24 @@ jobs:
       && github.event.issue.pull_request
       && startsWith(github.event.comment.body, '@claude implement')
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      actions: write
-      contents: write
+    timeout-minutes: 60
+    permissions: &claude-job-permissions
+      contents: read
       issues: write
       pull-requests: write
       id-token: write
-    concurrency:
+    concurrency: &pr-concurrency
       group: claude-pr-${{ github.event.issue.number }}-${{ github.actor }}
       cancel-in-progress: false
-    defaults:
+    defaults: &bash
       run:
         shell: bash
-    env:
-      GH_REPO: ${{ github.repository }}
-      PR_NUMBER: ${{ github.event.issue.number }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    env: &claude-job-env
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: 1
+    outputs:
+      branch: ${{ steps.gate.outputs.branch }}
+      before_sha: ${{ steps.before.outputs.sha }}
+      committed: ${{ steps.attempt.outputs.committed }}
     steps:
       - name: Accept only Claude's draft test PRs in this repo
         id: gate
@@ -78,11 +91,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
+        with: &java
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-        with:
+        with: &gradle
           cache-read-only: true
 
       - name: Record the approved tests commit
@@ -162,14 +175,139 @@ jobs:
             echo "committed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Bundle Claude's commits
+        if: steps.attempt.outputs.committed == 'true'
+        env:
+          BEFORE_SHA: ${{ steps.before.outputs.sha }}
+        run: &bundle-commits git bundle create "$RUNNER_TEMP/commits.bundle" HEAD "^$BEFORE_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.attempt.outputs.committed == 'true'
+        with:
+          name: attempt-1
+          path: &attempt-files |
+            ${{ runner.temp }}/commits.bundle
+            ${{ runner.temp }}/claude-task
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Post Claude's reply and stop when it committed nothing
+        id: stopped
+        if: steps.attempt.outputs.committed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/claude-task/reply.md"
+          exit 1
+
+      - name: Report a failed run
+        if: >-
+          (failure() || cancelled())
+          && steps.conversation.outcome == 'success'
+          && steps.stopped.outcome != 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Implementing failed before anything was pushed. Run log: $RUN_URL"
+
+  test_1:
+    name: Run the tests on Claude's first attempt
+    needs: attempt_1
+    if: needs.attempt_1.outputs.committed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency: *pr-concurrency
+    defaults: *bash
+    env:
+      ATTEMPT: 1
+      BEFORE_SHA: ${{ needs.attempt_1.outputs.before_sha }}
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+      sha: ${{ steps.commits.outputs.sha }}
+    steps: &test-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep the scripts from the default branch
+        run: cp -R .github/scripts "$RUNNER_TEMP/trusted-scripts"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BEFORE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attempt-${{ env.ATTEMPT }}
+          path: ${{ runner.temp }}/attempt
+      - name: Check out Claude's commits
+        id: commits
+        run: |
+          git fetch --quiet "$RUNNER_TEMP/attempt/commits.bundle" HEAD
+          git checkout --quiet --detach FETCH_HEAD
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: *java
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with: *gradle
+
       - name: Run the tests
         id: tests
-        if: steps.attempt.outputs.committed == 'true'
-        run: '"$RUNNER_TEMP/trusted-scripts/run-unit-tests.sh" "$RUNNER_TEMP/claude-task/test-failures.txt"'
+        run: '"$RUNNER_TEMP/trusted-scripts/run-unit-tests.sh" "$RUNNER_TEMP/test-failures/test-failures.txt"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tests.outputs.passed == 'false'
+        with:
+          name: test-failures-${{ env.ATTEMPT }}
+          path: ${{ runner.temp }}/test-failures/test-failures.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  attempt_2:
+    name: Fix the tests that still fail
+    needs: [attempt_1, test_1]
+    if: needs.test_1.outputs.passed == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: *claude-job-permissions
+    concurrency: *pr-concurrency
+    defaults: *bash
+    env: *claude-job-env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep the scripts from the default branch
+        run: cp -R .github/scripts "$RUNNER_TEMP/trusted-scripts"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.attempt_1.outputs.before_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attempt-1
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-failures-1
+          path: ${{ runner.temp }}/claude-task
+      - name: Continue from Claude's first attempt
+        env:
+          BRANCH: ${{ needs.attempt_1.outputs.branch }}
+        run: |
+          git fetch --quiet "$RUNNER_TEMP/commits.bundle" HEAD
+          git checkout --quiet -B "$BRANCH" FETCH_HEAD
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: *java
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with: *gradle
 
       - uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
-        id: claude_retry
-        if: steps.tests.outputs.passed == 'false'
+        id: claude
         env: *claude-env
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -177,7 +315,7 @@ jobs:
           additional_permissions: *claude-permissions
           claude_args: *claude-args
           prompt: |
-            You are working on PR #${{ github.event.issue.number }} in ${{ github.repository }}, branch `${{ steps.gate.outputs.branch }}`.
+            You are working on PR #${{ github.event.issue.number }} in ${{ github.repository }}, branch `${{ needs.attempt_1.outputs.branch }}`.
             This is the implementation stage of a test-first flow. The PR holds tests that the owner approved, and
             an earlier attempt committed an implementation, but `./gradlew test` still fails. Fix the implementation
             so the tests pass. The tests are the spec.
@@ -210,20 +348,176 @@ jobs:
                attempt and this fix: what you implemented and fixed, and the test and verifyPlugin results. If you
                committed nothing, say why. The workflow posts it on the PR.
 
-      - name: List commands Claude was denied on the retry
-        if: always() && steps.claude_retry.outputs.execution_file
+      - name: List commands Claude was denied
+        if: always() && steps.claude.outputs.execution_file
         env:
-          EXECUTION_FILE: ${{ steps.claude_retry.outputs.execution_file }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: '"$RUNNER_TEMP/trusted-scripts/list-denied-commands.sh" "$EXECUTION_FILE"'
 
-      - name: Run the tests again
-        id: retest
-        if: steps.claude_retry.outcome == 'success'
-        run: '"$RUNNER_TEMP/trusted-scripts/run-unit-tests.sh" "$RUNNER_TEMP/claude-task/test-failures.txt"'
+      - name: Bundle the commits from both attempts
+        env:
+          BEFORE_SHA: ${{ needs.attempt_1.outputs.before_sha }}
+        run: *bundle-commits
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attempt-2
+          path: *attempt-files
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Give up when the tests still fail
-        id: give_up
-        if: steps.retest.outputs.passed == 'false'
+      - name: Report a failed run
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Claude's second attempt failed before anything was pushed. Run log: $RUN_URL"
+
+  test_2:
+    name: Run the tests on Claude's second attempt
+    needs: [attempt_1, attempt_2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency: *pr-concurrency
+    defaults: *bash
+    env:
+      ATTEMPT: 2
+      BEFORE_SHA: ${{ needs.attempt_1.outputs.before_sha }}
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+      sha: ${{ steps.commits.outputs.sha }}
+    steps: *test-steps
+
+  report_test_error:
+    name: Report a failed test run
+    needs: [test_1, test_2]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment that the test run failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Running the tests failed before anything was pushed. Run log: $RUN_URL"
+
+  push:
+    name: Push the tested commits
+    needs: [attempt_1, test_1, test_2]
+    if: >-
+      !cancelled()
+      && (needs.test_1.outputs.passed == 'true' || needs.test_2.outputs.passed == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    concurrency: *pr-concurrency
+    defaults: *bash
+    env:
+      ATTEMPT: ${{ needs.test_2.outputs.passed == 'true' && '2' || '1' }}
+      TESTED_SHA: ${{ needs.test_2.outputs.sha || needs.test_1.outputs.sha }}
+      BEFORE_SHA: ${{ needs.attempt_1.outputs.before_sha }}
+      BRANCH: ${{ needs.attempt_1.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BEFORE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attempt-${{ env.ATTEMPT }}
+          path: ${{ runner.temp }}/attempt
+      - name: Fetch the tested commits
+        run: |
+          git fetch --quiet "$RUNNER_TEMP/attempt/commits.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$TESTED_SHA"
+
+      - name: Refuse changes to tests, build, workflows or agent instructions
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refuse() {
+            gh pr comment "$PR_NUMBER" --body "Nothing was pushed: $1 Run log: $RUN_URL"
+            exit 1
+          }
+          git merge-base --is-ancestor "$BEFORE_SHA" "$TESTED_SHA" || refuse "Claude rewrote existing commits."
+          protected_files=$(git log -m --name-only --no-renames --format= "$BEFORE_SHA..$TESTED_SHA" -- \
+            src/test src/integrationTest .github CLAUDE.md .claude \
+            build.gradle.kts settings.gradle.kts gradle.properties gradle gradlew gradlew.bat | sort -u)
+          if [ -n "$protected_files" ]; then
+            refuse "Claude changed protected files: $(tr '\n' ' ' <<< "$protected_files")"
+          fi
+
+      # A push made with GITHUB_TOKEN doesn't trigger other workflows, so CI is dispatched explicitly.
+      - name: Push, run CI and mark the PR ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "${TESTED_SHA}:refs/heads/${BRANCH}"
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh pr ready "$PR_NUMBER"
+
+      - name: Retitle the PR and note the implementation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title=$(gh pr view "$PR_NUMBER" --json title --jq .title)
+          prefix='Failing tests: '
+          if [[ "$title" == "$prefix"* ]]; then
+            gh pr edit "$PR_NUMBER" --title "${title#"$prefix"}"
+          fi
+          body_file="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "Implemented in $(git rev-parse --short "$TESTED_SHA"). The tests below now pass."
+            echo
+            gh pr view "$PR_NUMBER" --json body --jq .body
+          } > "$body_file"
+          gh pr edit "$PR_NUMBER" --body-file "$body_file"
+
+      - name: Post Claude's reply
+        id: reply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/attempt/claude-task/reply.md"
+
+      - name: Report a failed run
+        if: >-
+          (failure() || cancelled())
+          && steps.guard.outcome != 'failure'
+          && steps.reply.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Pushing the implementation failed. Run log: $RUN_URL"
+
+  give_up:
+    name: Report tests that still fail
+    needs: test_2
+    if: needs.test_2.outputs.passed == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    defaults: *bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attempt-2
+          path: ${{ runner.temp }}/attempt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-failures-2
+          path: ${{ runner.temp }}/test-failures
+      - name: Comment with the failing tests
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -236,88 +530,12 @@ jobs:
             echo "Failing tests:"
             echo
             echo '~~~~text'
-            cat "$RUNNER_TEMP/claude-task/test-failures.txt"
+            cat "$RUNNER_TEMP/test-failures/test-failures.txt"
             echo '~~~~'
             echo
             echo "Claude's notes:"
             echo
-            cat "$RUNNER_TEMP/claude-task/reply.md"
+            cat "$RUNNER_TEMP/attempt/claude-task/reply.md"
           } > "$comment_file"
           gh pr comment "$PR_NUMBER" --body-file "$comment_file"
           exit 1
-
-      - name: Refuse changes to tests, build, workflows or agent instructions
-        id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE_SHA: ${{ steps.before.outputs.sha }}
-        run: |
-          refuse() {
-            gh pr comment "$PR_NUMBER" --body "Nothing was pushed: $1 Run log: $RUN_URL"
-            exit 1
-          }
-          git merge-base --is-ancestor "$BEFORE_SHA" HEAD || refuse "Claude rewrote existing commits."
-          protected_files=$(git log -m --name-only --no-renames --format= "$BEFORE_SHA..HEAD" -- \
-            src/test src/integrationTest .github CLAUDE.md .claude \
-            build.gradle.kts settings.gradle.kts gradle.properties gradle gradlew gradlew.bat | sort -u)
-          if [ -n "$protected_files" ]; then
-            refuse "Claude changed protected files: $(tr '\n' ' ' <<< "$protected_files")"
-          fi
-
-      # A push made with GITHUB_TOKEN doesn't trigger other workflows, so CI is dispatched explicitly.
-      - name: Push, run CI and mark the PR ready
-        id: push
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE_SHA: ${{ steps.before.outputs.sha }}
-          BRANCH: ${{ steps.gate.outputs.branch }}
-        run: |
-          if [ "$(git rev-parse HEAD)" = "$BEFORE_SHA" ]; then
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git -c core.hooksPath=/dev/null push "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${BRANCH}"
-          gh workflow run ci.yml --ref "$BRANCH"
-          gh pr ready "$PR_NUMBER"
-          echo "pushed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Retitle the PR and note the implementation
-        if: steps.push.outputs.pushed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          title=$(gh pr view "$PR_NUMBER" --json title --jq .title)
-          prefix='Failing tests: '
-          if [[ "$title" == "$prefix"* ]]; then
-            gh pr edit "$PR_NUMBER" --title "${title#"$prefix"}"
-          fi
-          body_file="$RUNNER_TEMP/pr-body.md"
-          {
-            echo "Implemented in $(git rev-parse --short HEAD). The tests below now pass."
-            echo
-            gh pr view "$PR_NUMBER" --json body --jq .body
-          } > "$body_file"
-          gh pr edit "$PR_NUMBER" --body-file "$body_file"
-
-      - name: Post Claude's reply
-        id: reply
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/claude-task/reply.md"
-
-      - name: Fail when nothing was implemented
-        env:
-          PUSHED: ${{ steps.push.outputs.pushed }}
-        run: test "$PUSHED" = true
-
-      - name: Report a failed run
-        if: >-
-          (failure() || cancelled())
-          && steps.conversation.outcome == 'success'
-          && steps.guard.outcome != 'failure'
-          && steps.give_up.outcome != 'failure'
-          && steps.reply.outcome != 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh pr comment "$PR_NUMBER" --body "Implementing failed before anything was pushed. Run log: $RUN_URL"

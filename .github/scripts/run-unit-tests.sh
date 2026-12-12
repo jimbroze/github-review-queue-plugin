@@ -1,22 +1,15 @@
 #!/usr/bin/env bash
 # Runs the unit tests and writes passed=true or passed=false to $GITHUB_OUTPUT.
 # When they fail, writes the failing tests and their messages to the file given as $1, at most MAX_FAILURES_BYTES.
-# Fails if the tests themselves add or rewrite commits.
 set -uo pipefail
 
 failures_file=$1
 readonly MAX_FAILURES_BYTES=20000
 gradle_log=$(mktemp)
-tested_sha=$(git rev-parse HEAD)
 
 rm -rf build/test-results/test
 ./gradlew test --continue 2>&1 | tee "$gradle_log"
 gradle_status=${PIPESTATUS[0]}
-
-if [ "$(git rev-parse HEAD)" != "$tested_sha" ]; then
-  echo "Running the tests changed the commit history." >&2
-  exit 1
-fi
 
 if [ "$gradle_status" -eq 0 ]; then
   echo "passed=true" >> "$GITHUB_OUTPUT"
