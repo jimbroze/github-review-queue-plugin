@@ -32,7 +32,6 @@ jobs:
       PR_NUMBER: ${{ github.event.issue.number }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       MAX_STUB_LINES: 30
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: 1
     steps:
       - name: Accept only draft test PRs in this repo
         id: gate
@@ -141,6 +140,28 @@ jobs:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: '"$RUNNER_TEMP/trusted-scripts/list-denied-commands.sh" "$EXECUTION_FILE"'
 
+      - name: Stop when Claude committed nothing
+        id: stopped
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ steps.before.outputs.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$BEFORE_SHA" ]; then
+            exit 0
+          fi
+          comment_file="$RUNNER_TEMP/no-commit-comment.md"
+          {
+            echo "Nothing was pushed: Claude committed no test changes. Run log: $RUN_URL"
+            if [ -s "$RUNNER_TEMP/claude-task/reply.md" ]; then
+              echo
+              echo "Claude's notes:"
+              echo
+              cat "$RUNNER_TEMP/claude-task/reply.md"
+            fi
+          } > "$comment_file"
+          gh pr comment "$PR_NUMBER" --body-file "$comment_file"
+          exit 1
+
       - name: Require a reply
         run: test -s "$RUNNER_TEMP/claude-task/reply.md"
 
@@ -169,13 +190,10 @@ jobs:
       - name: Push and run CI
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE_SHA: ${{ steps.before.outputs.sha }}
           BRANCH: ${{ steps.gate.outputs.branch }}
         run: |
-          if [ "$(git rev-parse HEAD)" != "$BEFORE_SHA" ]; then
-            git -c core.hooksPath=/dev/null push "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${BRANCH}"
-            gh workflow run ci.yml --ref "$BRANCH"
-          fi
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          gh workflow run ci.yml --ref "$BRANCH"
 
       - name: Post Claude's reply
         env:
@@ -183,7 +201,11 @@ jobs:
         run: gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/claude-task/reply.md"
 
       - name: Report a failed run
-        if: (failure() || cancelled()) && steps.feedback.outcome == 'success' && steps.guard.outcome != 'failure'
+        if: >-
+          (failure() || cancelled())
+          && steps.feedback.outcome == 'success'
+          && steps.stopped.outcome != 'failure'
+          && steps.guard.outcome != 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
