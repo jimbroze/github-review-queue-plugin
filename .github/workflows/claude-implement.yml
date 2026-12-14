@@ -60,7 +60,7 @@ jobs:
             echo "issue=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          gh pr comment "$PR_NUMBER" --body "Claude only implements open draft PRs that it opened from a \`claude/issue-<n>\` branch in this repo, so nothing was changed."
+          gh pr comment "$PR_NUMBER" --body "Claude only implements open draft PRs that it opened from a \`claude/issue-<n>\` branch in this repo, so nothing was changed. Convert the PR back to draft to let Claude change it."
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,7 +121,7 @@ jobs:
             --permission-mode acceptEdits
             --max-turns 200
             --add-dir ${{ runner.temp }}/claude-task
-            --allowedTools "Read,Glob,Grep,Bash(./gradlew test *),Bash(./gradlew test),Bash(./gradlew verifyPlugin),Bash(git add *),Bash(git commit -F ${{ runner.temp }}/claude-task/commit-message.txt)"
+            --allowedTools "Read,Glob,Grep,Bash(./gradlew test *),Bash(./gradlew test),Bash(./gradlew verifyPlugin),Bash(git add *),Bash(git commit -F ${{ runner.temp }}/claude-task/commit-message.txt),Edit(src/main/**),Write(src/main/**),Edit(/${{ runner.temp }}/claude-task/commit-message.txt),Write(/${{ runner.temp }}/claude-task/commit-message.txt),Edit(/${{ runner.temp }}/claude-task/reply.md),Write(/${{ runner.temp }}/claude-task/reply.md)"
             --disallowedTools "Edit(src/test/**),Edit(src/integrationTest/**),Edit(.github/**),Edit(CLAUDE.md),Edit(.claude/**),Edit(build.gradle.kts),Edit(settings.gradle.kts),Edit(gradle.properties),Edit(gradle/**),Edit(gradlew),Edit(gradlew.bat)"
           prompt: |
             You are working on PR #${{ github.event.issue.number }} in ${{ github.repository }}, branch `${{ steps.gate.outputs.branch }}`.
