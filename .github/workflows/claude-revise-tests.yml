@@ -98,15 +98,15 @@ jobs:
             --permission-mode acceptEdits
             --max-turns 150
             --add-dir ${{ runner.temp }}/claude-task
-            --allowedTools "Read,Glob,Grep,Bash(./gradlew test *),Bash(git add *),Bash(git commit -F ${{ runner.temp }}/claude-task/commit-message.txt),Edit(src/test/**),Write(src/test/**),Edit(src/integrationTest/**),Write(src/integrationTest/**),Edit(src/main/**),Write(src/main/**),Edit(/${{ runner.temp }}/claude-task/commit-message.txt),Write(/${{ runner.temp }}/claude-task/commit-message.txt),Edit(/${{ runner.temp }}/claude-task/reply.md),Write(/${{ runner.temp }}/claude-task/reply.md)"
+            --allowedTools "Read,Glob,Grep,Bash(./gradlew test),Bash(./gradlew test *),Bash(git add *),Bash(git commit -F ${{ runner.temp }}/claude-task/commit-message.txt),Edit(src/test/**),Write(src/test/**),Edit(src/integrationTest/**),Write(src/integrationTest/**),Edit(src/main/**),Write(src/main/**),Edit(/${{ runner.temp }}/claude-task/commit-message.txt),Write(/${{ runner.temp }}/claude-task/commit-message.txt),Edit(/${{ runner.temp }}/claude-task/reply.md),Write(/${{ runner.temp }}/claude-task/reply.md)"
             --disallowedTools "Edit(.github/**),Edit(CLAUDE.md),Edit(.claude/**),Edit(build.gradle.kts),Edit(settings.gradle.kts),Edit(gradle.properties),Edit(gradle/**),Edit(gradlew),Edit(gradlew.bat)"
           prompt: |
             You are working on PR #${{ github.event.issue.number }} in ${{ github.repository }}, branch `${{ steps.gate.outputs.branch }}`.
             The PR holds failing tests for a change that isn't implemented yet. Revise those tests to
             follow the owner's review feedback. Do not implement the change.
 
-            Explore and read code only with the Read, Glob and Grep tools. Use Bash only for the exact commands this task lists (one command per call, no `cd`, `;`, `&&` or pipes).
-            If a tool call is denied, switch to an allowed tool. Never finish without committing the revised tests (step 5).
+            Explore and read code only with the Read, Glob and Grep tools. Use Bash only for the exact commands this task lists (one command per call, no `cd`, `git -C`, `;`, `&&` or pipes).
+            If a tool call is denied, switch to an allowed tool. Never finish without committing the revised tests (step 6).
             Run the commands below exactly as written, one per call: no `cd`, `&&`, heredocs or `$(...)`.
             Write multi-line text to a file in `${{ runner.temp }}/claude-task/` with the Write tool.
 
@@ -125,13 +125,16 @@ jobs:
                - Comments are a last resort: fix the names instead.
                - A test file sits in the package of the unit it tests.
             4. Run `./gradlew test --tests '<pattern>'` and confirm the new tests fail for the right reason: assertion
-               failures (or a stub's `TODO()`), not compile errors.
-            5. Run `git add <paths>` with only the files you changed. Write the message to
+               failures (or a stub's `TODO()`), not compile errors. Targeted runs like this are fine while you work.
+            5. Before committing, run the full suite with exactly `./gradlew test`. Only new tests waiting for the
+               change may fail. If an existing test now fails because of your change, update it, or report it in the reply.
+            6. Run `git add <paths>` with only the files you changed. Write the message to
                `${{ runner.temp }}/claude-task/commit-message.txt`, then run
                `git commit -F ${{ runner.temp }}/claude-task/commit-message.txt`
                Add new commits only: never amend, rebase or merge. Do not push; the workflow pushes.
-            6. Write a short reply to the owner to `${{ runner.temp }}/claude-task/reply.md`: what you changed for each
-               piece of feedback, and which tests now fail and why. If you changed nothing, say why.
+            7. Write a short reply to the owner to `${{ runner.temp }}/claude-task/reply.md`: what you changed for each
+               piece of feedback, and which tests fail in the full `./gradlew test` run and why, separating new tests
+               waiting for the change from existing tests you couldn't fix. If you changed nothing, say why.
                The workflow posts it on the PR.
 
       - name: List commands Claude was denied
