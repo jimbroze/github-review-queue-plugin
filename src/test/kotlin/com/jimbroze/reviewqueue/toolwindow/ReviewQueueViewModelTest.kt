@@ -216,7 +216,7 @@ class ReviewQueueViewModelTest {
     }
 
     @Test
-    fun `a rate limit says how long until it resets`() {
+    fun `a rate limit says the exact minutes until it resets`() {
         val state = stateAfterRefresh(ReviewRequestsResult.RateLimited(resetAt = now.plus(Duration.ofMinutes(12))))
 
         assertEquals(RateLimited(resetsIn = "12 minutes"), state)
