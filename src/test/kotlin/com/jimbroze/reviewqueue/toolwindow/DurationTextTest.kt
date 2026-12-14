@@ -52,8 +52,8 @@ class DurationTextTest {
     }
 
     @Test
-    fun `hours drop the minutes part when under five minutes over`() {
-        assertEquals("3 hours", DurationText.of(Duration.ofHours(3).plusMinutes(4)))
+    fun `hours are followed by minutes below five shown exactly`() {
+        assertEquals("3 hours 4 minutes", DurationText.of(Duration.ofHours(3).plusMinutes(4)))
     }
 
     @Test
