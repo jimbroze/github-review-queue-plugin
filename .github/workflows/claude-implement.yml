@@ -39,8 +39,6 @@ jobs:
     defaults: &bash
       run:
         shell: bash
-    env: &claude-job-env
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: 1
     outputs:
       branch: ${{ steps.gate.outputs.branch }}
       before_sha: ${{ steps.before.outputs.sha }}
@@ -273,7 +271,6 @@ jobs:
     permissions: *claude-job-permissions
     concurrency: *pr-concurrency
     defaults: *bash
-    env: *claude-job-env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
