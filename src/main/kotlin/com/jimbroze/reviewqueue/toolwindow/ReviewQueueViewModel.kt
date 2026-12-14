@@ -134,5 +134,5 @@ class ReviewQueueViewModel(
         is RequestedReviewer.Team -> "@${reviewer.slug}"
     }
 
-    private fun timeUntil(moment: Instant): String = DurationText.of(Duration.between(clock.instant(), moment))
+    private fun timeUntil(moment: Instant): String = DurationText.withExactMinutes(Duration.between(clock.instant(), moment))
 }

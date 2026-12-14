@@ -9,8 +9,12 @@ class WorkingTimeTextTest {
     private val eightHourDay = Duration.ofHours(8)
 
     @Test
-    fun `less than a working day is shown in hours or minutes`() {
-        assertEquals("7 hours", WorkingTimeText.of(Duration.ofMinutes(7 * 60 + 59), eightHourDay))
+    fun `less than a working day is shown in hours and minutes`() {
+        assertEquals("7 hours 55 minutes", WorkingTimeText.of(Duration.ofMinutes(7 * 60 + 59), eightHourDay))
+    }
+
+    @Test
+    fun `less than an hour is shown in minutes`() {
         assertEquals("45 minutes", WorkingTimeText.of(Duration.ofMinutes(45), eightHourDay))
     }
 
@@ -25,8 +29,18 @@ class WorkingTimeTextTest {
     }
 
     @Test
-    fun `work days are counted in whole days`() {
-        assertEquals("2 work days", WorkingTimeText.of(Duration.ofHours(2 * 8 + 7), eightHourDay))
+    fun `work days are followed by the remaining whole hours`() {
+        assertEquals("2 work days 3 hours", WorkingTimeText.of(Duration.ofHours(2 * 8 + 3), eightHourDay))
+    }
+
+    @Test
+    fun `work days drop the hours part when under an hour over`() {
+        assertEquals("1 work day", WorkingTimeText.of(eightHourDay.plusMinutes(59), eightHourDay))
+    }
+
+    @Test
+    fun `one remaining hour uses singular hour`() {
+        assertEquals("2 work days 1 hour", WorkingTimeText.of(Duration.ofHours(2 * 8 + 1), eightHourDay))
     }
 
     @Test
@@ -34,6 +48,12 @@ class WorkingTimeTextTest {
         val shortDay = Duration.ofMinutes(7 * 60 + 30)
 
         assertEquals("1 work day", WorkingTimeText.of(shortDay, shortDay))
-        assertEquals("7 hours", WorkingTimeText.of(shortDay.minusMinutes(1), shortDay))
+    }
+
+    @Test
+    fun `just under a configured working day stays in hours and minutes`() {
+        val shortDay = Duration.ofMinutes(7 * 60 + 30)
+
+        assertEquals("7 hours 25 minutes", WorkingTimeText.of(shortDay.minusMinutes(1), shortDay))
     }
 }
